@@ -13,6 +13,7 @@ import { WeaponRevealModal } from './components/WeaponRevealModal';
 import { ALL_MATERIALS } from './data/materials';
 import { TITLE_BY_ID } from './data/titles';
 import { ALL_WEAPONS } from './data/weapons';
+import { preloadSceneAssets } from './graphics/assets';
 import { resolveForgedWeapon } from './engine/forging';
 import { loadSaveData, persistSaveData, recordGameRun } from './engine/storage';
 import {
@@ -45,6 +46,10 @@ export function App() {
   const [encyclopediaTab, setEncyclopediaTab] = useState<
     'weapons' | 'materials' | 'hof' | 'titles' | null
   >(null);
+
+  useEffect(() => {
+    preloadSceneAssets();
+  }, []);
 
   useEffect(() => {
     soundEngine.setVolume(save.volume, save.muted);

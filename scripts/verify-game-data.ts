@@ -1,7 +1,7 @@
 import { ALL_MATERIALS, ELEMENT_ORDER, MUTATION_CONFIG, QUALITY_CONFIG } from '../src/data/materials';
 import { ALL_TITLES } from '../src/data/titles';
 import { ALL_WEAPONS, UNIQUE_WEAPON_LIST, WEAPON_CATEGORIES } from '../src/data/weapons';
-import { calculateSlashDamage } from '../src/engine/damage';
+import { calculateSlashDamage, evaluateSlashGrade } from '../src/engine/damage';
 import { ForgedWeapon } from '../src/types/game';
 import { formatJapaneseDamage } from '../src/utils/formatNumber';
 
@@ -128,5 +128,16 @@ assert(worst.damage >= 1n && worst.damage <= 9n, `最低域ダメージが1桁�
 assert(mid.damage >= 10_000n, `通常域が低すぎます: ${mid.damage}`);
 assert(high.damage >= 10n ** 10n, `上級域が低すぎます: ${high.damage}`);
 assert(mythic.damage >= 10n ** 20n, `最高域が垓未満です: ${mythic.damage}`);
+
+// 6. 新居合反応速度閾値検証
+assert(evaluateSlashGrade(150, false) === 'divine', '150msは神域見切りのはず');
+assert(evaluateSlashGrade(170, false) === 'divine', '170msは神域見切りのはず');
+assert(evaluateSlashGrade(210, false) === 'iaido', '210msは極・居合のはず');
+assert(evaluateSlashGrade(290, false) === 'keen', '290msは鋭閃のはず');
+assert(evaluateSlashGrade(390, false) === 'strike', '390msは一太刀のはず');
+assert(evaluateSlashGrade(550, false) === 'shallow', '550msは浅手のはず');
+assert(evaluateSlashGrade(950, false) === 'foul', '950msはお手つきのはず');
+assert(evaluateSlashGrade(100, true) === 'foul', '早押しはお手つきのはず');
+console.log('✅ 居合見切り新閾値（170/230/310/430/900ms）検証OK');
 
 console.log('🎉 すべての検証に合格しました！');

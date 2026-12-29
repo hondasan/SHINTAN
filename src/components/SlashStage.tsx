@@ -63,12 +63,12 @@ export function SlashStage({ weapon, onComplete }: SlashStageProps) {
         flashAtRef.current = performance.now();
         soundEngine.playFlashCue();
 
-        // 750ms 無反応なら時間切れ（浅手/お手つき判定）
+        // 950ms 無反応なら時間切れ（お手つき判定）
         schedule(() => {
           if (!resolvedRef.current) {
-            triggerStrike(true, 760);
+            triggerStrike(true, 950);
           }
-        }, 760);
+        }, 950);
       }, waitMs);
     }, 1350);
 

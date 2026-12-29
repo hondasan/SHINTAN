@@ -14,15 +14,19 @@ interface SharpenStageProps {
 }
 
 const STAGE_META = [
-  { name: '粗砥（あらと）', desc: '黒皮を力強く削り落とせ', color: '#d4a373' },
-  { name: '中砥（なかと）', desc: '地金を整え鋭い鏡面を出せ', color: '#8ee8f8' },
-  { name: '仕上砥（しあげと）', desc: '魂の刃文を浮かび上がらせよ', color: '#ffe885' },
+  { name: '粗砥（あらと）', desc: '速い光点を追って黒皮を落とせ', color: '#d4a373', omega: 2.7 },
+  { name: '中砥（なかと）', desc: '一定リズムの光点に重ねて磨け', color: '#8ee8f8', omega: 2.0 },
+  { name: '仕上砥（しあげと）', desc: 'ゆっくり繊細に光点をなぞり刃文を出せ', color: '#ffe885', omega: 1.45 },
 ] as const;
+
+type SyncState = 'idle' | 'perfect' | 'good' | 'off';
 
 export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenStageProps) {
   const [progress, setProgress] = useState(0); // 0..1
   const [stageIdx, setStageIdx] = useState<0 | 1 | 2>(0);
   const [strokeCount, setStrokeCount] = useState(0);
+  const [syncPct, setSyncPct] = useState(0);
+  const [syncState, setSyncState] = useState<SyncState>('idle');
   const [stageToast, setStageToast] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -31,13 +35,16 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
   const stageRef = useRef<0 | 1 | 2>(0);
   const strokesRef = useRef(0);
   const startTimeRef = useRef(performance.now());
+  const guideXRef = useRef(400);
+  const guideDirRef = useRef(1);
+  const pointerXRef = useRef<number | null>(null);
+  const syncStateRef = useRef<SyncState>('idle');
+  const syncScoreSumRef = useRef(0);
+  const syncSamplesRef = useRef(0);
   const lastPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastDirRef = useRef(0);
-  const goodRhythmRef = useRef(0);
-  const totalMoveRef = useRef(0);
   const completedRef = useRef(false);
 
-  // 研ぎ表示用の仮プレビュー武器
   const previewWeapon = useMemo<ForgedWeapon>(() => {
     const primary = material.material.primaryColor;
     const glow = material.material.glowColor;
@@ -76,19 +83,57 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
   }, [material, smelt, hammer]);
 
   const applyPolishDelta = useCallback(
-    (deltaDist: number, clientX: number, clientY: number, dirX: number) => {
+    (deltaDist: number, clientX: number, clientY: number, dirX: number, keyboardSync?: SyncState) => {
       if (completedRef.current) return;
       soundEngine.unlock();
 
-      const normSpeed = Math.min(1, deltaDist / 28);
-      const gain = deltaDist * (stageRef.current === 0 ? 0.00052 : stageRef.current === 1 ? 0.00046 : 0.00044);
-      progressRef.current = Math.min(1, progressRef.current + gain);
-      totalMoveRef.current += deltaDist;
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const localX = rect ? clientX - rect.left : guideXRef.current;
+      const localY = rect ? clientY - rect.top : 300;
+      pointerXRef.current = localX;
 
-      // 適正スピードで極光ボーナス
-      if (normSpeed >= 0.16 && normSpeed <= 0.88) {
-        goodRhythmRef.current += deltaDist;
+      // 光点ガイドとのシンクロ精度判定
+      let st: SyncState = 'good';
+      let sampleScore = 0.65;
+      let speedMult = 1.0;
+
+      if (keyboardSync) {
+        st = keyboardSync;
+        sampleScore = st === 'perfect' ? 1.0 : st === 'good' ? 0.65 : 0.3;
+        speedMult = st === 'perfect' ? 1.48 : st === 'good' ? 1.0 : 0.72;
+      } else {
+        const distToGuide = Math.abs(localX - guideXRef.current);
+        if (distToGuide <= 68) {
+          st = 'perfect';
+          sampleScore = 1.0;
+          speedMult = 1.52;
+        } else if (distToGuide <= 135) {
+          st = 'good';
+          sampleScore = 0.65;
+          speedMult = 1.05;
+        } else {
+          st = 'off';
+          sampleScore = 0.25;
+          speedMult = 0.68;
+        }
       }
+
+      syncStateRef.current = st;
+      setSyncState(st);
+      syncScoreSumRef.current += sampleScore * deltaDist;
+      syncSamplesRef.current += deltaDist;
+      const livePct = Math.round(
+        Math.min(100, (syncScoreSumRef.current / Math.max(1, syncSamplesRef.current)) * 100)
+      );
+      setSyncPct(livePct);
+
+      const normSpeed = Math.min(1, deltaDist / 28);
+      const gain =
+        deltaDist *
+        speedMult *
+        (stageRef.current === 0 ? 0.0005 : stageRef.current === 1 ? 0.00044 : 0.00042);
+      progressRef.current = Math.min(1, progressRef.current + gain);
 
       if (dirX !== 0 && Math.sign(dirX) !== lastDirRef.current) {
         lastDirRef.current = Math.sign(dirX);
@@ -98,14 +143,12 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
 
       soundEngine.playWhetstoneStroke(stageRef.current, normSpeed);
 
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect();
-        const lx = clientX - rect.left;
-        const ly = clientY - rect.top;
-        particlesRef.current.spawnDroplets(lx, ly, stageRef.current === 2 ? 2 : 3, Math.sign(dirX || 1));
-        if (stageRef.current === 2 && Math.random() < 0.35) {
-          particlesRef.current.spawnSparks(lx, ly, 2, 50, 180, ['#ffffff', '#ffe89a', '#b8f0ff']);
+      if (canvas && rect) {
+        particlesRef.current.spawnDroplets(localX, localY, st === 'perfect' ? 4 : 2, Math.sign(dirX || 1));
+        if (st === 'perfect') {
+          particlesRef.current.spawnSparks(localX, localY, 4, 70, 240, ['#ffffff', '#ffe885', '#7ae8ff', '#ff99f2']);
+        } else if (stageRef.current === 2 && Math.random() < 0.35) {
+          particlesRef.current.spawnSparks(localX, localY, 2, 50, 180, ['#ffffff', '#ffe89a', '#b8f0ff']);
         }
       }
 
@@ -118,8 +161,7 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
         setStageToast(`${STAGE_META[nextStage].name} へ`);
         window.setTimeout(() => setStageToast(null), 1100);
         if (canvas) {
-          const rect = canvas.getBoundingClientRect();
-          particlesRef.current.spawnRing(rect.width * 0.5, rect.height * 0.52, STAGE_META[nextStage].color, 28);
+          particlesRef.current.spawnRing(canvas.clientWidth * 0.5, canvas.clientHeight * 0.52, STAGE_META[nextStage].color, 28);
         }
       }
 
@@ -129,21 +171,19 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
         completedRef.current = true;
         soundEngine.playWhetstoneStageUp(3);
         if (canvas) {
-          const rect = canvas.getBoundingClientRect();
-          particlesRef.current.spawnGoldLeaf(rect.width * 0.5, rect.height * 0.48, 36);
-          particlesRef.current.spawnRing(rect.width * 0.5, rect.height * 0.52, '#fff5cc', 36);
+          particlesRef.current.spawnGoldLeaf(canvas.clientWidth * 0.5, canvas.clientHeight * 0.48, 42);
+          particlesRef.current.spawnRing(canvas.clientWidth * 0.5, canvas.clientHeight * 0.52, '#fff5cc', 36);
         }
 
-        const rhythmRatio = Math.min(1, goodRhythmRef.current / Math.max(1, totalMoveRef.current));
-        const strokeBonus = Math.min(1, strokesRef.current / 14);
-        const score = Math.max(45, Math.min(100, Math.round(58 + rhythmRatio * 28 + strokeBonus * 14)));
+        const avgSync = syncScoreSumRef.current / Math.max(1, syncSamplesRef.current);
+        const score = Math.max(30, Math.min(100, Math.round(35 + avgSync * 65)));
         const res: SharpenResult = {
           score,
-          coarseScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 8)),
-          mediumScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 8)),
-          finishScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 6)),
+          coarseScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 6)),
+          mediumScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 6)),
+          finishScore: Math.min(100, score + Math.round((Math.random() - 0.5) * 4)),
           strokeCount: strokesRef.current,
-          lusterRatio: Math.min(1, 0.45 + rhythmRatio * 0.55),
+          lusterRatio: Math.min(1, 0.35 + avgSync * 0.65),
           durationMs: Math.round(performance.now() - startTimeRef.current),
         };
         window.setTimeout(() => onComplete(res), 850);
@@ -152,16 +192,18 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
     [onComplete]
   );
 
-  // PCキーボード補助（左右キー連打でも研げる）
+  // PCキーボード補助（ガイドの移動方向と ←/→ を合わせると極光シンクロ！）
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Space') {
         e.preventDefault();
         const canvas = canvasRef.current;
         const rect = canvas?.getBoundingClientRect();
-        const cx = rect ? rect.left + rect.width * 0.5 : 400;
+        const cx = rect ? rect.left + guideXRef.current : 400;
         const cy = rect ? rect.top + rect.height * 0.52 : 300;
-        applyPolishDelta(68, cx, cy, e.code === 'ArrowLeft' ? -1 : 1);
+        const keyDir = e.code === 'ArrowLeft' ? -1 : e.code === 'ArrowRight' ? 1 : guideDirRef.current;
+        const kbSync: SyncState = keyDir === guideDirRef.current ? 'perfect' : 'good';
+        applyPolishDelta(68, cx, cy, keyDir, kbSync);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -177,12 +219,14 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
     let rafId = 0;
     let last = performance.now();
     const start = last;
+    let phase = 0;
 
     const resize = () => {
-      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, canvas.clientWidth);
+      const h = Math.max(1, canvas.clientHeight);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      canvas.width = Math.max(1, Math.floor(w * dpr));
+      canvas.height = Math.max(1, Math.floor(h * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
@@ -190,44 +234,84 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
     const loop = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      const t = (now - start) / 1000;
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width;
-      const h = rect.height;
+      const t = Math.max(0, (now - start) / 1000);
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
 
       if (w > 0 && h > 0) {
         drawWhetstoneScene(ctx, w, h, t, stageRef.current);
 
-        // 刀身描画（progressRef で黒皮が左から剥がれ、刃文と鏡面が輝く！）
-        const len = Math.min(w * 0.86, 680);
+        const len = Math.min(w * 0.84, 660);
+        const bladeHalfSpan = Math.min(220, len * 0.34);
+
+        // ガイド光点の往復運動（ステージごとに速度変化）
+        const omega = STAGE_META[stageRef.current].omega;
+        const prevSin = Math.sin(phase);
+        phase += dt * omega;
+        const curSin = Math.sin(phase);
+        guideDirRef.current = curSin >= prevSin ? 1 : -1;
+        const gx = w * 0.5 + curSin * bladeHalfSpan;
+        const gy = h * 0.52;
+        guideXRef.current = gx;
+
+        // 刀身描画（黒皮が剥がれ、刃文と鏡面が輝く！）
         drawWeapon(ctx, previewWeapon, {
           cx: w * 0.5,
           cy: h * 0.53,
           length: len,
           angle: 0.02,
           time: t,
-          lightX: Math.sin(t * 2.1) * 0.65,
+          lightX: curSin * 0.72,
           polishProgress: progressRef.current,
-          showAura: progressRef.current > 0.68,
+          showAura: progressRef.current > 0.62 || syncStateRef.current === 'perfect',
         });
 
-        // 往復ガイド矢印（未完了時）
-        if (progressRef.current < 0.98) {
-          const gx = w * 0.5 + Math.sin(t * 3.8) * Math.min(180, w * 0.28);
-          const gy = h * 0.42;
+        // 光の研磨ガイド（シンクロ追従ターゲット）
+        if (progressRef.current < 0.99) {
+          const isPerf = syncStateRef.current === 'perfect';
+          const isGood = syncStateRef.current === 'good';
+          const ringColor = isPerf ? '#ffe885' : isGood ? '#7ae8ff' : STAGE_META[stageRef.current].color;
+
+          // レールライン
           ctx.save();
-          ctx.fillStyle = 'rgba(255, 240, 190, 0.78)';
-          ctx.shadowColor = STAGE_META[stageRef.current].color;
-          ctx.shadowBlur = 16;
-          ctx.beginPath();
-          ctx.arc(gx, gy, 8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255, 240, 190, 0.28)';
+          ctx.strokeStyle = 'rgba(255, 240, 190, 0.22)';
           ctx.lineWidth = 2;
+          ctx.setLineDash([8, 8]);
           ctx.beginPath();
-          ctx.moveTo(w * 0.5 - Math.min(180, w * 0.28), gy);
-          ctx.lineTo(w * 0.5 + Math.min(180, w * 0.28), gy);
+          ctx.moveTo(w * 0.5 - bladeHalfSpan, gy - 54);
+          ctx.lineTo(w * 0.5 + bladeHalfSpan, gy - 54);
           ctx.stroke();
+          ctx.setLineDash([]);
+
+          // 縦の追従ライトビーム
+          const colGrad = ctx.createLinearGradient(gx, gy - 72, gx, gy + 44);
+          colGrad.addColorStop(0, `${ringColor}00`);
+          colGrad.addColorStop(0.5, `${ringColor}${isPerf ? 'aa' : '55'}`);
+          colGrad.addColorStop(1, `${ringColor}00`);
+          ctx.fillStyle = colGrad;
+          ctx.fillRect(gx - (isPerf ? 28 : 18), gy - 72, isPerf ? 56 : 36, 116);
+
+          // ガイド光球（ターゲットリング）
+          ctx.globalCompositeOperation = 'lighter';
+          const rad = isPerf ? 26 + Math.sin(t * 14) * 3 : 22;
+          ctx.strokeStyle = ringColor;
+          ctx.lineWidth = isPerf ? 4.5 : 3;
+          ctx.beginPath();
+          ctx.arc(gx, gy - 54, rad, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.shadowColor = ringColor;
+          ctx.shadowBlur = isPerf ? 28 : 16;
+          ctx.beginPath();
+          ctx.arc(gx, gy - 54, isPerf ? 11 : 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // 方向矢印ヒント
+          ctx.font = '700 13px "Shippori Mincho", serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = ringColor;
+          ctx.fillText(guideDirRef.current > 0 ? '→ なぞれ' : 'なぞれ ←', gx, gy - 88);
           ctx.restore();
         }
 
@@ -247,6 +331,16 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
   }, [previewWeapon]);
 
   const currentMeta = STAGE_META[stageIdx];
+  const syncBadgeLabel =
+    syncState === 'perfect'
+      ? '★ 極光シンクロ！！'
+      : syncState === 'good'
+      ? '良好・そのまま追従'
+      : syncState === 'off'
+      ? '光点に重ねてなぞろう'
+      : '光点を追って往復スワイプ';
+  const syncBadgeColor =
+    syncState === 'perfect' ? '#ffe885' : syncState === 'good' ? '#7ae8ff' : syncState === 'off' ? '#ff9470' : '#c9bfb0';
 
   return (
     <div
@@ -280,17 +374,30 @@ export function SharpenStage({ material, smelt, hammer, onComplete }: SharpenSta
           <div className="step-badge" style={{ color: currentMeta.color, borderColor: currentMeta.color }}>
             <Sparkles size={14} /> 工程 3 / 3｜{currentMeta.name}
           </div>
-          <h2 className="step-title">刃に沿って左右に往復研ぎせよ</h2>
-          <p className="step-sub">{currentMeta.desc}（ドラッグ／スワイプ／←→キー）</p>
+          <h2 className="step-title">光点を追って、刃を研ぎ澄ませ</h2>
+          <p className="step-sub">{currentMeta.desc}（PC：←→キーを光点と同じ向きでもOK）</p>
         </div>
 
         {stageToast && (
-          <div className="judge-popup" style={{ color: currentMeta.color, top: '34%' }}>
+          <div className="judge-popup" style={{ color: currentMeta.color, top: '32%' }}>
             {stageToast}
           </div>
         )}
 
         <div className="interactive washi-panel" style={{ width: 'min(94vw, 560px)', padding: '14px 18px' }}>
+          {/* シンクロ状態＆精度 */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <span style={{ fontWeight: 800, fontSize: '0.88rem', color: syncBadgeColor }}>
+              {syncBadgeLabel}
+            </span>
+            <span style={{ fontSize: '0.82rem', color: 'var(--washi-dim)' }}>
+              シンクロ精度：
+              <strong className="mono-num" style={{ color: syncPct >= 80 ? '#ffe885' : syncPct >= 55 ? '#7ae8ff' : '#e8dfd1', fontSize: '0.96rem' }}>
+                {syncPct}%
+              </strong>
+            </span>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 10 }}>
             {STAGE_META.map((m, idx) => {
               const active = idx === stageIdx;

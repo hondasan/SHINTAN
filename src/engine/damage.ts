@@ -14,11 +14,11 @@ export const SLASH_GRADE_META: Record<
 };
 
 export function evaluateSlashGrade(reactionMs: number, foul: boolean): SlashGrade {
-  if (foul || reactionMs > 650) return 'foul';
-  if (reactionMs <= 25) return 'divine';
-  if (reactionMs <= 70) return 'iaido';
-  if (reactionMs <= 140) return 'keen';
-  if (reactionMs <= 260) return 'strike';
+  if (foul || reactionMs > 900) return 'foul';
+  if (reactionMs <= 170) return 'divine';
+  if (reactionMs <= 230) return 'iaido';
+  if (reactionMs <= 310) return 'keen';
+  if (reactionMs <= 430) return 'strike';
   return 'shallow';
 }
 

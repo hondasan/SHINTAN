@@ -1,6 +1,25 @@
+import { getBossDrawable, getSceneAsset } from './assets';
 import { drawLightningBolt } from './particles';
 
 export type BossVisualState = 'idle' | 'tense' | 'flash' | 'hit' | 'split';
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  w: number,
+  h: number,
+  yBias = 0.5
+): void {
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  if (iw <= 0 || ih <= 0) return;
+  const scale = Math.max(w / iw, h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = (w - dw) * 0.5;
+  const dy = (h - dh) * yBias;
+  ctx.drawImage(img, dx, dy, dw, dh);
+}
 
 /**
  * 鍛冶場の背景シーン（煤けた木造の梁・赤熱する炭火の炉・金床リムライト）
@@ -17,7 +36,37 @@ export function drawForgeScene(
   const cx = w * 0.5;
   const hearthY = h * 0.56;
 
-  // 漆黒〜暗煤ベース
+  const forgeImg = getSceneAsset('forge');
+  if (forgeImg) {
+    drawCoverImage(ctx, forgeImg, w, h, 0.52);
+
+    // 炉熱に連動した暗め＆温度コントラストオーバーレイ
+    ctx.fillStyle = `rgba(8, 5, 4, ${Math.max(0.18, 0.48 - heat * 0.22)})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // リアルタイム炉火ボリュームライト
+    const gCol = Math.min(245, Math.round(65 + heat * 125));
+    const bCol = Math.min(210, Math.round(16 + Math.max(0, heat - 0.6) * 200));
+    const glowR = Math.max(w, h) * (0.36 + heat * 0.16) * flicker;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const glow = ctx.createRadialGradient(cx, hearthY, 8, cx, hearthY, glowR);
+    glow.addColorStop(0, `rgba(255, ${Math.min(255, gCol + 70)}, ${bCol + 30}, ${0.42 * heat})`);
+    glow.addColorStop(0.35, `rgba(235, ${gCol}, 18, ${0.22 * heat})`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    const vig = ctx.createRadialGradient(cx, h * 0.5, Math.min(w, h) * 0.28, cx, h * 0.5, Math.max(w, h) * 0.78);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.68)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
+
+  // 漆黒〜暗煤ベース（フォールバック）
   const bg = ctx.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0, '#070606');
   bg.addColorStop(0.45, '#120d0b');
@@ -165,6 +214,37 @@ export function drawWhetstoneScene(
   stage: 0 | 1 | 2
 ): void {
   const cx = w * 0.5;
+  const whetImg = getSceneAsset('whetstone');
+  if (whetImg) {
+    drawCoverImage(ctx, whetImg, w, h, 0.58);
+    ctx.fillStyle = 'rgba(6, 10, 14, 0.34)';
+    ctx.fillRect(0, 0, w, h);
+
+    // 仕上砥へ向かうにつれて月光シャフトを澄ませて強調
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const beamAlpha = stage === 2 ? 0.16 : stage === 1 ? 0.1 : 0.06;
+    const beam = ctx.createLinearGradient(w * 0.18, 0, w * 0.65, h * 0.85);
+    beam.addColorStop(0, `rgba(210, 238, 255, ${beamAlpha})`);
+    beam.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.14, 0);
+    ctx.lineTo(w * 0.38, 0);
+    ctx.lineTo(w * 0.8, h);
+    ctx.lineTo(w * 0.25, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    const vig = ctx.createRadialGradient(cx, h * 0.48, Math.min(w, h) * 0.28, cx, h * 0.5, Math.max(w, h) * 0.78);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.62)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
+
   const bg = ctx.createLinearGradient(0, 0, 0, h);
   bg.addColorStop(0, '#070a0f');
   bg.addColorStop(0.55, '#0d1117');
@@ -290,6 +370,35 @@ export function drawArenaScene(
   stormIntensity = 0.65
 ): void {
   const cx = w * 0.5;
+  const arenaImg = getSceneAsset('arena');
+  if (arenaImg) {
+    drawCoverImage(ctx, arenaImg, w, h, 0.5);
+    ctx.fillStyle = `rgba(6, 3, 6, ${stormIntensity > 0.85 ? 0.32 : 0.22})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // 紅蓮の地平グロー＆雷鳴パルス
+    const horizonGlow = ctx.createRadialGradient(cx, h * 0.62, 16, cx, h * 0.62, Math.max(w, h) * 0.52);
+    horizonGlow.addColorStop(0, `rgba(217, 56, 30, ${0.22 * stormIntensity})`);
+    horizonGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = horizonGlow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    if (stormIntensity > 0.35 && Math.sin(t * 11.7) > 0.96) {
+      const lx = w * (0.14 + ((Math.floor(t * 3) * 0.37) % 0.72));
+      drawLightningBolt(ctx, lx, 0, lx + (Math.random() - 0.5) * 90, h * 0.62, '#ff7d52', 2.4, 46);
+    }
+
+    const vig = ctx.createRadialGradient(cx, h * 0.48, Math.min(w, h) * 0.28, cx, h * 0.5, Math.max(w, h) * 0.78);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.62)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
+
   const sky = ctx.createLinearGradient(0, 0, 0, h);
   sky.addColorStop(0, '#040308');
   sky.addColorStop(0.45, '#12080d');
@@ -390,6 +499,77 @@ export function drawMagatsumikoto(
 
   ctx.save();
   ctx.translate(cx + jitterX, cy + breathe + jitterY);
+
+  // ===== Nano Banana フォトリアル・マガツミコト描画（最優先） =====
+  const bossDrawable = getBossDrawable();
+  if (bossDrawable) {
+    const imgSize = 680 * scale;
+
+    // 背後で脈動する神環・紅蓮オーラ
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const auraR = imgSize * 0.5;
+    const aura = ctx.createRadialGradient(0, -imgSize * 0.08, imgSize * 0.08, 0, -imgSize * 0.08, auraR);
+    aura.addColorStop(0, state === 'flash' ? 'rgba(255, 240, 170, 0.55)' : `rgba(217, 56, 30, ${state === 'tense' ? 0.36 : 0.22})`);
+    aura.addColorStop(0.55, `rgba(212, 175, 55, ${state === 'tense' ? 0.16 : 0.08})`);
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, -imgSize * 0.08, auraR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // ボス本体描画（外側黒透過済みなら通常合成で超重厚に！）
+    const isCutout = bossDrawable instanceof HTMLCanvasElement;
+    ctx.save();
+    if (!isCutout) {
+      ctx.globalCompositeOperation = 'lighten';
+    }
+    const tensionScale = state === 'tense' ? 1.03 + Math.sin(t * 6) * 0.012 : 1.0;
+    ctx.scale(tensionScale, tensionScale);
+    ctx.drawImage(bossDrawable, -imgSize * 0.5, -imgSize * 0.48, imgSize, imgSize);
+    ctx.restore();
+
+    // 居合閃光時の眼・神環ブースト
+    if (state === 'flash') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(0, -imgSize * 0.16, 4, 0, -imgSize * 0.16, imgSize * 0.26);
+      fg.addColorStop(0, '#fffce0');
+      fg.addColorStop(0.45, 'rgba(255, 190, 60, 0.55)');
+      fg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, -imgSize * 0.16, imgSize * 0.26, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 緊張時の紅雷＆被弾時の裂傷
+    if ((state === 'tense' || state === 'idle') && Math.sin(t * 9.1) > (state === 'tense' ? 0.52 : 0.86)) {
+      const sx = (Math.random() - 0.5) * imgSize * 0.6;
+      drawLightningBolt(ctx, sx, -imgSize * 0.38, sx * 0.6 + (Math.random() - 0.5) * 90, imgSize * 0.22, '#ff6238', 2.4, 34);
+    }
+
+    if ((state === 'hit' || state === 'split') && damageTier >= 2) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = damageTier >= 4 ? '#fff4c2' : '#ff8c2b';
+      ctx.lineWidth = 3 + damageTier * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-imgSize * 0.24, imgSize * 0.2);
+      ctx.lineTo(imgSize * 0.26, -imgSize * 0.18);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if ((state === 'hit' || state === 'split') && damageTier >= 3) {
+      drawLightningBolt(ctx, -imgSize * 0.3, -imgSize * 0.28, imgSize * 0.3, imgSize * 0.28, '#ffd147', 3.6, 42);
+    }
+
+    ctx.restore();
+    return;
+  }
+
   ctx.scale(scale, scale);
 
   // ===== 背後の巨大神環（光背） =====
